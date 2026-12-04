@@ -1,0 +1,17 @@
+# Build output, local toolchains, and scratch files
+/target/
+/.cargo-home/
+/.devtools/
+/.tmp/
+__pycache__/
+*.py[cod]
+
+# Vaults and local credentials
+*.kdbx
+*.kdbx.*
+.env
+.env.*
+*.key
+*.pem
+*.p12
+*.pfx
