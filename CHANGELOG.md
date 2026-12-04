@@ -11,6 +11,8 @@
 - Added an explicit one-run allowlist for optional Windows environment
   settings, including `PATH` and user directories. Existing passes retain
   their format and behavior unless the user selects additional variables.
+- Licensed DevVault under MIT and included third-party and runtime notices
+  with the Windows desktop download.
 
 ## 1.2.1
 

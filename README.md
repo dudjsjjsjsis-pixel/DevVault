@@ -4,9 +4,24 @@
 
 Windows x64 · Desktop and CLI · KDBX 4 · English and Russian
 
-[Get started](#get-started) · [Project passes](#project-passes) · [Command line](#command-line) · [Build and test](#build-and-test) · [Security](SECURITY.md) · [License](#license) · [Changelog](CHANGELOG.md)
+[Windows download](#windows-download) · [Get started](#get-started) · [Project passes](#project-passes) · [Command line](#command-line) · [Build and test](#build-and-test) · [Security](SECURITY.md) · [License](#license) · [Changelog](CHANGELOG.md)
 
 ![DevVault's English interface showing the vault unlock screen in the dark theme](docs/devvault-windows.png)
+
+## Windows download
+
+Open **Releases** on GitHub and download `devvault-gui.exe` from the latest
+release. The desktop app runs directly on Windows x64 without an installer
+or a Rust installation. To check the download, compare the result below
+with the SHA-256 in the release notes:
+
+```powershell
+Get-FileHash .\devvault-gui.exe -Algorithm SHA256
+```
+
+To upgrade, back up your `.kdbx` vault, close DevVault, and replace only the
+EXE. Open your existing vault after the upgrade to keep your entries and
+saved passes.
 
 ## Project passes
 
@@ -43,7 +58,8 @@ launch its program or delete its entries.
 
 ## Get started
 
-Build the application on Windows from the repository root:
+Use the desktop download above, or build the application on Windows from the
+repository root:
 
 ```powershell
 cargo build --locked --release --features desktop --bins
@@ -74,7 +90,7 @@ never show secret values.
 
 ## Command line
 
-The same build produces `target\release\devvault.exe`. These examples use
+Building from source also produces `target\release\devvault.exe`. These examples use
 synthetic data and paths. Substitute an existing vault directory and a trusted
 program of your own.
 
@@ -139,7 +155,8 @@ password.
 - **Dependencies:** `Cargo.lock` is checked in. Use `--locked` for builds
   and tests so the dependency versions stay fixed.
 - **Outputs:** `devvault-gui.exe` is the desktop app; `devvault.exe` is the
-  interactive CLI. The repository does not include compiled binaries or vault files.
+  interactive CLI. The Windows desktop EXE is available under **Releases**.
+  Compiled binaries and vault files are not committed to the source tree.
 - **Desktop backends:** The Windows build enables native accessibility and
   a Windows file picker. The Linux dependency configuration enables X11 and
   Wayland; Windows is the verified release target.
