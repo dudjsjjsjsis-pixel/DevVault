@@ -4,7 +4,7 @@
 
 Windows x64 · Desktop and CLI · KDBX 4 · English and Russian
 
-[Get started](#get-started) · [Project passes](#project-passes) · [Command line](#command-line) · [Build and test](#build-and-test) · [Security](SECURITY.md) · [Changelog](CHANGELOG.md)
+[Get started](#get-started) · [Project passes](#project-passes) · [Command line](#command-line) · [Build and test](#build-and-test) · [Security](SECURITY.md) · [License](#license) · [Changelog](CHANGELOG.md)
 
 ![DevVault's English interface showing the vault unlock screen in the dark theme](docs/devvault-windows.png)
 
@@ -188,7 +188,15 @@ programs you trust. DevVault has functional test coverage but has not had an
 independent security audit. See [SECURITY.md](SECURITY.md) for the full
 boundaries and how to report an issue safely.
 
-## License status
+## License
 
-DevVault is currently shared for private review. No public project license
-has been selected. Its dependencies retain their respective licenses.
+DevVault's original code and documentation are licensed under the [MIT
+License](LICENSE). You may use, modify, and redistribute them, including
+commercially, if you keep the copyright and license notices. The software
+is provided as is, without warranty.
+
+Dependencies and bundled fonts retain their own licenses. See
+[Third-party notices](THIRD_PARTY_NOTICES.txt) for the locked Windows desktop
+build. If you distribute a binary, include the project license, the notices
+for the dependencies and fonts in that build, and the notices for any
+redistributed toolchain runtime components.

@@ -2,6 +2,7 @@
 /target/
 /.cargo-home/
 /.devtools/
+/.serena/
 /.tmp/
 __pycache__/
 *.py[cod]
