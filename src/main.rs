@@ -11,7 +11,7 @@ use std::{
 use clap::{Args, Parser, Subcommand};
 use devvault::{
     EntryId, Secret, Vault,
-    launch::{Grant, LaunchPlan},
+    launch::{Grant, HostVariable, LaunchPlan},
 };
 use uuid::Uuid;
 
@@ -65,6 +65,9 @@ enum Action {
         /// Display the plan and exit without starting anything.
         #[arg(long)]
         preview: bool,
+        /// Inherit one supported Windows setting for this run. Repeat to add more.
+        #[arg(long = "inherit", value_name = "NAME")]
+        inherit: Vec<HostVariable>,
         #[command(flatten)]
         launch: LaunchArgs,
     },
@@ -105,6 +108,9 @@ enum ProfileAction {
         name: String,
         #[arg(long)]
         preview: bool,
+        /// Inherit one supported Windows setting for this run, without changing the pass.
+        #[arg(long = "inherit", value_name = "NAME")]
+        inherit: Vec<HostVariable>,
     },
     /// Remove a profile while leaving its vault entries intact.
     Remove { vault: PathBuf, name: String },
@@ -291,6 +297,7 @@ fn execute(action: Action) -> Result<i32, Box<dyn Error>> {
             vault,
             launch,
             preview,
+            inherit,
         } => {
             let vault = open_vault(&vault)?;
             let mut command = launch.command.into_iter();
@@ -301,7 +308,8 @@ fn execute(action: Action) -> Result<i32, Box<dyn Error>> {
                 &launch.cwd,
                 command.collect(),
                 launch.grants,
-            )?;
+            )?
+            .with_host_environment(&inherit)?;
             let outcome = approve_launch(plan, preview)?;
             drop(vault);
             Ok(outcome.exit_code()?)
@@ -345,9 +353,10 @@ fn execute_profile(action: ProfileAction) -> Result<i32, Box<dyn Error>> {
             vault,
             name,
             preview,
+            inherit,
         } => {
             let vault = open_vault(&vault)?;
-            let plan = vault.profile_plan(&name)?;
+            let plan = vault.profile_plan(&name)?.with_host_environment(&inherit)?;
             println!("Profile: {name}");
             let outcome = approve_launch(plan, preview)?;
             drop(vault);
@@ -426,5 +435,28 @@ mod tests {
             Action::Profile { action: ProfileAction::Run { name, preview: true, .. } }
                 if name == "my-bot"
         ));
+    }
+
+    #[test]
+    fn launch_options_only_accept_named_host_settings() {
+        let parse = |name| {
+            Cli::try_parse_from([
+                "devvault",
+                "profile",
+                "run",
+                "test.kdbx",
+                "my-bot",
+                "--inherit",
+                name,
+                "--preview",
+            ])
+        };
+        assert!(matches!(
+            parse("PATH").unwrap().action,
+            Action::Profile { action: ProfileAction::Run { inherit, .. } }
+                if inherit == [HostVariable::Path]
+        ));
+        assert!(parse("BOT_TOKEN").is_err());
+        assert!(parse("PATH=custom").is_err());
     }
 }

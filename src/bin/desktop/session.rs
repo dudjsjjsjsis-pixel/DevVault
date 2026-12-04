@@ -7,7 +7,7 @@ use std::{
 
 use devvault::{
     Vault, VaultError,
-    launch::{GrantPreview, LaunchError, LaunchPlan},
+    launch::{GrantPreview, HostVariable, LaunchError, LaunchPlan},
     profile::ProfileError,
 };
 use thiserror::Error;
@@ -62,6 +62,7 @@ impl From<&LaunchPlan<'_>> for Preview {
 pub struct Approval {
     pub name: String,
     pub view: Preview,
+    pub host_variables: Vec<HostVariable>,
 }
 
 #[derive(Debug, Error)]
@@ -80,7 +81,11 @@ impl Approval {
     pub fn new(vault: &Vault, name: String) -> Result<Self, ApprovalError> {
         vault.check_unchanged()?;
         let view = Preview::from(&vault.profile_plan(&name)?);
-        Ok(Self { name, view })
+        Ok(Self {
+            name,
+            view,
+            host_variables: Vec::new(),
+        })
     }
 
     pub fn spawn(self, vault: &Vault) -> Result<Child, ApprovalError> {
@@ -88,7 +93,7 @@ impl Approval {
         if Preview::from(&plan) != self.view {
             return Err(ApprovalError::Changed);
         }
-        Ok(plan.spawn()?)
+        Ok(plan.with_host_environment(&self.host_variables)?.spawn()?)
     }
 }
 

@@ -63,13 +63,13 @@ impl Language {
 
 // Every UI key has both translations. Format interpolated user data separately.
 macro_rules! catalog {
-    ($($key:ident: $ru:literal, $en:literal;)+) => {
+    ($($(#[$attr:meta])* $key:ident: $ru:literal, $en:literal;)+) => {
         #[derive(Clone, Copy, Debug)]
-        pub enum Text { $($key,)+ }
+        pub enum Text { $($(#[$attr])* $key,)+ }
 
         impl Language {
             pub fn text(self, key: Text) -> &'static str {
-                match key { $(Text::$key => self.pick($ru, $en),)+ }
+                match key { $($(#[$attr])* Text::$key => self.pick($ru, $en),)+ }
             }
         }
     };
@@ -104,6 +104,15 @@ catalog! {
     SaveNewPassword: "Сохранить новый пароль", "Save new password";
     VaultSettings: "Параметры сейфа", "Vault settings";
     VaultFile: "Файл сейфа .kdbx", "Vault file (.kdbx)";
+    BrowseFile: "Обзор…", "Browse…";
+    #[cfg(windows)]
+    SelectVaultFile: "Выбрать файл сейфа", "Choose a vault file";
+    #[cfg(windows)]
+    SelectNewVaultFile: "Выбрать путь для нового файла", "Choose a path for a new file";
+    #[cfg(windows)]
+    BrowseFailed: "Не удалось открыть диалог выбора файла.", "Could not open the file picker.";
+    #[cfg(windows)]
+    PathNotRepresentable: "Это имя файла нельзя ввести в поле пути.", "This file name cannot be entered in the path field.";
     NewVaultFile: "Новый файл сейфа .kdbx", "New vault file (.kdbx)";
     BackupFile: "Файл резервной копии .kdbx", "Backup file (.kdbx)";
     MasterPassword: "Мастер-пароль", "Master password";
@@ -130,10 +139,14 @@ catalog! {
     EntrySettings: "Параметры записи", "Entry details";
     Title: "Название", "Title";
     ExampleTitle: "Например, Telegram Bot", "e.g. Telegram Bot";
+    CurrentValue: "Текущее значение", "Current value";
+    RevealSecret: "Показать ключ", "Show secret";
+    HideSecret: "Скрыть ключ", "Hide secret";
+    NoStoredValue: "В записи нет сохранённого значения.", "This entry has no stored value.";
     ReplaceSecret: "Заменить секрет", "Replace secret";
     NewValue: "Новое значение", "New value";
     SecretType: "Пароль, токен или ключ", "Password, token, or key";
-    KeepValue: "Текущее значение останется скрытым и не изменится.", "The current value stays hidden and unchanged.";
+    KeepValue: "Ключ не изменится, если не включить замену.", "The value stays unchanged unless you choose to replace it.";
     SaveEntry: "Сохранить запись", "Save entry";
     Cancel: "Отмена", "Cancel";
 
@@ -173,6 +186,9 @@ catalog! {
     Arguments: "Аргументы", "Arguments";
     AllowedSecrets: "Разрешённые ключи", "Allowed secrets";
     SystemEnvironment: "Системное окружение", "System environment";
+    OptionalEnvironment: "Дополнительное окружение", "Optional environment";
+    OptionalEnvironmentHint: "Только для этого запуска. Отмеченные настройки Windows будут переданы программе вместе с разрешёнными ключами.", "For this run only. Selected Windows settings are passed to the program with the approved secrets.";
+    EnvironmentWindowsOnly: "Дополнительное окружение доступно только в Windows.", "Optional host settings are only supported on Windows.";
     LaunchWarning: "Запущенная программа сможет прочитать и передать полученные ключи.", "The program can read and share the secrets it receives.";
     ApproveRun: "Разрешить и запустить", "Approve and run";
 

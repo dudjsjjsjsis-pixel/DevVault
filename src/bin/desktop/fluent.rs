@@ -308,6 +308,10 @@ pub fn nav(ui: &mut Ui, p: Palette, label: &str, item: Glyph, selected: bool) ->
     .corner_radius(4)
     .right_text("");
     let response = ui.add(button);
+    // The Segoe icon is decorative, not part of the navigation name.
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label)
+    });
     if selected {
         let indicator = egui::Rect::from_center_size(
             egui::pos2(response.rect.left() + 3.0, response.rect.center().y),
@@ -368,6 +372,50 @@ pub fn input(edit: egui::TextEdit<'_>) -> egui::TextEdit<'_> {
     edit.margin(Margin::symmetric(9, 6))
         .min_size(vec2(0.0, 32.0))
         .desired_width(f32::INFINITY)
+}
+
+pub fn secret_eye(ui: &mut Ui, p: Palette, showing: bool, hint: &str) -> egui::Response {
+    let response = ui.add(
+        egui::Button::new("")
+            .min_size(vec2(34.0, 28.0))
+            .corner_radius(4),
+    );
+    response
+        .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), hint));
+    let c = response.rect.center();
+    let color = if showing || response.hovered() || response.has_focus() {
+        p.accent
+    } else {
+        p.text
+    };
+    let stroke = Stroke::new(1.5_f32, color);
+    for bow in [-6.5, 6.5] {
+        ui.painter()
+            .add(egui::epaint::CubicBezierShape::from_points_stroke(
+                [
+                    c + vec2(-8.5, 0.0),
+                    c + vec2(-3.6, bow),
+                    c + vec2(3.6, bow),
+                    c + vec2(8.5, 0.0),
+                ],
+                false,
+                Color32::TRANSPARENT,
+                stroke,
+            ));
+    }
+    ui.painter().circle_stroke(c, 2.2, stroke);
+    if showing {
+        let diagonal = [c + vec2(-8.0, 6.5), c + vec2(8.0, -6.5)];
+        let fill = if response.hovered() {
+            p.hover
+        } else {
+            p.control
+        };
+        ui.painter()
+            .line_segment(diagonal, Stroke::new(3.8_f32, fill));
+        ui.painter().line_segment(diagonal, stroke);
+    }
+    response.on_hover_text(hint)
 }
 
 pub fn choose_language(ui: &mut Ui, active: Language) -> Option<Language> {

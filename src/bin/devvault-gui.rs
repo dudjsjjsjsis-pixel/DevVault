@@ -12,7 +12,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use devvault::{EntryId, Secret, Vault, VaultError};
+use devvault::{EntryId, Secret, Vault, VaultError, launch::HostVariable};
 use eframe::egui::{self, RichText};
 use zeroize::{Zeroize, Zeroizing};
 
@@ -24,6 +24,8 @@ mod fluent;
 mod i18n;
 #[path = "desktop/messages.rs"]
 mod messages;
+#[path = "desktop/picker.rs"]
+mod picker;
 #[path = "desktop/profiles.rs"]
 mod profiles;
 #[path = "desktop/session.rs"]
@@ -103,6 +105,7 @@ enum Action {
     CancelApproval,
     StartApproved,
     SetLanguage(Language),
+    Browse(picker::Target),
 }
 
 struct Desktop {
@@ -121,6 +124,8 @@ struct Desktop {
     language: Language,
     language_file: Option<PathBuf>,
     language_not_saved: bool,
+    #[cfg(windows)]
+    picker: Option<picker::Pending>,
     smoke_frames: Option<Rc<Cell<u8>>>,
 }
 
@@ -150,6 +155,8 @@ impl Desktop {
             language: Language::default(),
             language_file: None,
             language_not_saved: false,
+            #[cfg(windows)]
+            picker: None,
             smoke_frames,
         }
     }
@@ -207,6 +214,10 @@ impl Desktop {
 
     fn apply(&mut self, action: Action, now: Instant) {
         match action {
+            Action::Browse(target) => {
+                // Native requests are dispatched by update, which owns the window handle.
+                let _ = target;
+            }
             Action::SetLanguage(language) => {
                 self.language = language;
                 self.language_not_saved = self
@@ -384,6 +395,68 @@ impl Desktop {
         }
     }
 
+    #[cfg(windows)]
+    fn path_slot(&mut self, target: picker::Target) -> Option<&mut String> {
+        use picker::Target;
+        if matches!(target, Target::BackupDestination) {
+            return self
+                .session
+                .as_mut()
+                .filter(|session| session.tab == Tab::Backups && session.approval.is_none())
+                .map(|session| &mut session.backup_to);
+        }
+        if self.session.is_some() {
+            return None;
+        }
+        match (target, self.locked_mode) {
+            (Target::Open, LockedMode::Open)
+            | (Target::Create, LockedMode::Create)
+            | (Target::ChangePassword, LockedMode::ChangePassword) => Some(&mut self.path),
+            (Target::RestoreSource, LockedMode::Restore) => Some(&mut self.restore_from),
+            (Target::RestoreDestination, LockedMode::Restore) => Some(&mut self.restore_to),
+            _ => None,
+        }
+    }
+
+    #[cfg(windows)]
+    fn poll_picker(&mut self) {
+        use std::sync::mpsc::TryRecvError;
+        let Some(pending) = &self.picker else {
+            return;
+        };
+        let target = pending.target;
+        let result = pending.result.try_recv();
+        if matches!(result, Err(TryRecvError::Empty)) {
+            return;
+        }
+        self.picker = None;
+        match result {
+            Ok(Some(path)) => self.set_picked_path(target, &path),
+            Err(TryRecvError::Disconnected) => {
+                self.report(Notice::Error(Problem::Text(T::BrowseFailed)));
+            }
+            _ => {}
+        }
+    }
+
+    #[cfg(windows)]
+    fn set_picked_path(&mut self, target: picker::Target, path: &Path) {
+        let Some(slot) = self.path_slot(target) else {
+            return;
+        };
+        if let Some(selected) = path.to_str() {
+            if *slot != selected {
+                *slot = selected.to_owned();
+                self.master.zeroize();
+                self.new_master.zeroize();
+                self.confirmation.zeroize();
+            }
+            self.notice = None;
+        } else {
+            self.report(Notice::Error(Problem::Text(T::PathNotRepresentable)));
+        }
+    }
+
     fn persist_profiles(&mut self, success: T) {
         let Some(session) = &mut self.session else {
             return;
@@ -409,15 +482,15 @@ impl Desktop {
         if let Some(session) = &mut self.session {
             let activity = ctx.input(|input| {
                 input.focused
-                    && input.events.iter().any(|event| {
-                        matches!(
-                            event,
-                            egui::Event::Key { pressed: true, .. }
-                                | egui::Event::PointerButton { pressed: true, .. }
-                                | egui::Event::Text(_)
-                                | egui::Event::Paste(_)
-                                | egui::Event::MouseWheel { .. }
-                        )
+                    && input.events.iter().any(|event| match event {
+                        egui::Event::Key { pressed: true, .. }
+                        | egui::Event::PointerButton { pressed: true, .. }
+                        | egui::Event::Text(_)
+                        | egui::Event::Paste(_)
+                        | egui::Event::MouseWheel { .. } => true,
+                        #[cfg(windows)]
+                        egui::Event::AccessKitActionRequest(_) => true,
+                        _ => false,
                     })
             });
             if let Some(remaining) = session.idle.step(now, activity) {
@@ -558,8 +631,32 @@ impl eframe::App for Desktop {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         let now = Instant::now();
         self.tick(ctx, now);
+        #[cfg(windows)]
+        self.poll_picker();
         if let Some(action) = self.draw(ctx) {
-            self.apply(action, now);
+            match action {
+                #[cfg(windows)]
+                Action::Browse(target) => {
+                    if self.picker.is_none() {
+                        let language = self.language;
+                        if let Some(path) = self.path_slot(target) {
+                            match picker::Pending::start(
+                                target,
+                                path,
+                                language,
+                                _frame,
+                                ctx.clone(),
+                            ) {
+                                Ok(pending) => self.picker = Some(pending),
+                                Err(_) => {
+                                    self.report(Notice::Error(Problem::Text(T::BrowseFailed)))
+                                }
+                            }
+                        }
+                    }
+                }
+                action => self.apply(action, now),
+            }
             ctx.request_repaint();
         }
         if let Some(frames) = &self.smoke_frames {
@@ -593,34 +690,72 @@ fn draw_locked(ui: &mut egui::Ui, p: Palette, app: &mut Desktop) -> Option<Actio
                 });
             });
             ui.add_space(4.0);
-            let ready_paths = if app.locked_mode == LockedMode::Restore {
-                field(ui, t(T::BackupFile), &mut app.restore_from, "");
-                field(ui, t(T::NewVaultFile), &mut app.restore_to, "");
-                !app.restore_from.trim().is_empty() && !app.restore_to.trim().is_empty()
+            use picker::Target;
+            let (ready_paths, browse) = if app.locked_mode == LockedMode::Restore {
+                let source = picker::field(
+                    ui,
+                    language,
+                    T::BackupFile,
+                    &mut app.restore_from,
+                    Target::RestoreSource,
+                );
+                let destination = picker::field(
+                    ui,
+                    language,
+                    T::NewVaultFile,
+                    &mut app.restore_to,
+                    Target::RestoreDestination,
+                );
+                (
+                    !app.restore_from.trim().is_empty() && !app.restore_to.trim().is_empty(),
+                    source.or(destination),
+                )
             } else {
-                field(ui, t(T::VaultFile), &mut app.path, "");
-                !app.path.trim().is_empty()
+                let target = match app.locked_mode {
+                    LockedMode::Create => Target::Create,
+                    LockedMode::ChangePassword => Target::ChangePassword,
+                    _ => Target::Open,
+                };
+                let browse = picker::field(ui, language, T::VaultFile, &mut app.path, target);
+                (!app.path.trim().is_empty(), browse)
             };
-            ui.label(t(if app.locked_mode == LockedMode::Restore {
+            let master_label = t(if app.locked_mode == LockedMode::Restore {
                 T::BackupMaster
             } else if app.locked_mode == LockedMode::ChangePassword {
                 T::CurrentMaster
             } else {
                 T::MasterPassword
-            }));
-            password(ui, "master-password", &mut app.master, language);
+            });
+            password(
+                ui,
+                master_label,
+                "master-password",
+                &mut app.master,
+                language,
+            );
             let changing = app.locked_mode == LockedMode::ChangePassword;
             if changing {
-                ui.label(t(T::NewMaster));
-                password(ui, "new-master", &mut app.new_master, language);
+                password(
+                    ui,
+                    t(T::NewMaster),
+                    "new-master",
+                    &mut app.new_master,
+                    language,
+                );
             }
             if changing || app.locked_mode == LockedMode::Create {
-                ui.label(t(if changing {
+                let repeat = t(if changing {
                     T::RepeatNew
                 } else {
                     T::RepeatMaster
-                }));
-                password(ui, "master-confirmation", &mut app.confirmation, language);
+                });
+                password(
+                    ui,
+                    repeat,
+                    "master-confirmation",
+                    &mut app.confirmation,
+                    language,
+                );
                 ui.weak(t(T::NoRecovery));
             }
             ui.add_space(5.0);
@@ -628,7 +763,8 @@ fn draw_locked(ui: &mut egui::Ui, p: Palette, app: &mut Desktop) -> Option<Actio
                 && !app.master.is_empty()
                 && (!changing || (!app.new_master.is_empty() && !app.confirmation.is_empty()))
                 && (app.locked_mode != LockedMode::Create || !app.confirmation.is_empty());
-            fluent::primary(ui, p, ready, t(caption)).then_some(Action::Open)
+            let open = fluent::primary(ui, p, ready, t(caption)).then_some(Action::Open);
+            browse.or(open)
         })
     })
     .inner
@@ -640,7 +776,7 @@ fn draw_session(
     language: Language,
     session: &mut Session,
 ) -> Option<Action> {
-    if let Some(approval) = &session.approval {
+    if let Some(approval) = &mut session.approval {
         return draw_approval(ui, p, language, approval);
     }
     let t = |key| language.text(key);
@@ -658,15 +794,22 @@ fn draw_session(
             fluent::page(ui, p, t(T::Backups), t(T::BackupsHint));
             fluent::card(ui, p, |ui| {
                 ui.label(fluent::heading(t(T::NewBackup), 18.0));
-                field(ui, t(T::BackupLocation), &mut session.backup_to, "");
+                let browse = picker::field(
+                    ui,
+                    language,
+                    T::BackupLocation,
+                    &mut session.backup_to,
+                    picker::Target::BackupDestination,
+                );
                 ui.weak(t(T::BackupAdvice));
-                fluent::primary(
+                let backup = fluent::primary(
                     ui,
                     p,
                     !session.backup_to.trim().is_empty(),
                     t(T::SaveBackup),
                 )
-                .then_some(Action::Backup)
+                .then_some(Action::Backup);
+                browse.or(backup)
             })
         }
     }
@@ -676,7 +819,7 @@ fn draw_approval(
     ui: &mut egui::Ui,
     p: Palette,
     language: Language,
-    approval: &Approval,
+    approval: &mut Approval,
 ) -> Option<Action> {
     let t = |key| language.text(key);
     fluent::page(ui, p, &approval.name, t(T::PreviewHint));
@@ -698,11 +841,44 @@ fn draw_approval(
         for grant in &view.grants {
             ui.label(format!("{} ← {:?}", grant.variable, grant.title));
         }
-        if !view.inherited.is_empty() {
+        if cfg!(windows) {
+            egui::CollapsingHeader::new(t(T::OptionalEnvironment))
+                .id_salt("optional-launch-environment")
+                .show(ui, |ui| {
+                    ui.weak(t(T::OptionalEnvironmentHint));
+                    ui.horizontal_wrapped(|ui| {
+                        for var in HostVariable::ALL {
+                            let mut selected = approval.host_variables.contains(&var);
+                            let available = var.available()
+                                && !view.grants.iter().any(|grant| grant.variable == var.name());
+                            if ui
+                                .add_enabled(
+                                    available || selected,
+                                    egui::Checkbox::new(&mut selected, var.name()),
+                                )
+                                .changed()
+                            {
+                                if selected {
+                                    approval.host_variables.push(var);
+                                } else {
+                                    approval.host_variables.retain(|&existing| existing != var);
+                                }
+                            }
+                        }
+                    });
+                });
+        }
+        let inherited = view
+            .inherited
+            .iter()
+            .copied()
+            .chain(approval.host_variables.iter().map(|var| var.name()))
+            .collect::<Vec<_>>();
+        if !inherited.is_empty() {
             ui.weak(format!(
                 "{}: {}",
                 t(T::SystemEnvironment),
-                view.inherited.join(", ")
+                inherited.join(", ")
             ));
         }
         ui.colored_label(p.warning, t(T::LaunchWarning));
@@ -720,11 +896,19 @@ fn draw_approval(
 }
 
 fn field(ui: &mut egui::Ui, label: &str, value: &mut String, hint: &str) {
-    ui.label(label);
-    ui.add(fluent::input(egui::TextEdit::singleline(value)).hint_text(hint));
+    let label = ui.label(label);
+    ui.add(fluent::input(egui::TextEdit::singleline(value)).hint_text(hint))
+        .labelled_by(label.id);
 }
 
-fn password(ui: &mut egui::Ui, id: &str, value: &mut Zeroizing<String>, language: Language) {
+fn password(
+    ui: &mut egui::Ui,
+    label: &str,
+    id: &str,
+    value: &mut Zeroizing<String>,
+    language: Language,
+) {
+    let label = ui.label(label);
     let mut edit = fluent::input(egui::TextEdit::singleline(&mut **value))
         .id_salt(id)
         .password(true)
@@ -735,6 +919,7 @@ fn password(ui: &mut egui::Ui, id: &str, value: &mut Zeroizing<String>, language
     // between frames for secret fields. This is not memory isolation.
     edit.state.clear_undoer();
     egui::TextEdit::store_state(ui.ctx(), edit.response.id, edit.state);
+    edit.response.labelled_by(label.id);
 }
 
 fn take_secret(value: &mut Zeroizing<String>) -> Secret {
@@ -834,6 +1019,124 @@ mod tests {
 
     fn text_is_visible(output: &egui::FullOutput, label: &str) -> bool {
         text_bounds(output, label).is_some()
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn picker_only_updates_the_matching_form_after_selection() {
+        use picker::Target;
+        let finish = |app: &mut Desktop, target, path| {
+            let (sender, result) = std::sync::mpsc::channel();
+            app.picker = Some(picker::Pending { target, result });
+            sender.send(path).unwrap();
+            app.poll_picker();
+            assert!(app.picker.is_none());
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let original = dir.path().join("original.kdbx");
+        let selected = dir.path().join("другой сейф.kdbx");
+        let mut app = Desktop::new(Some(original.clone()), None);
+        app.master.push_str("synthetic unsubmitted password");
+        finish(&mut app, Target::Open, None);
+        finish(&mut app, Target::RestoreSource, Some(selected.clone()));
+        assert_eq!(Path::new(&app.path), original);
+        assert!(!app.master.is_empty());
+        finish(&mut app, Target::Open, Some(selected.clone()));
+        assert_eq!(Path::new(&app.path), selected);
+        assert!(app.master.is_empty() && app.session.is_none());
+        assert!(!selected.exists());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn tab_and_enter_reach_the_labelled_file_picker_without_revealing_passwords() {
+        use egui::accesskit::Role;
+
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("keyboard.kdbx");
+        let mut app = Desktop::new(Some(file.clone()), None);
+        app.language = Language::English;
+        let demo_password = "synthetic password for access tree test";
+        app.master.push_str(demo_password);
+        let ctx = egui::Context::default();
+        fluent::install(&ctx);
+        ctx.enable_accesskit();
+
+        let mut frame = |key| {
+            let mut input = frame_input([710.0, 500.0]);
+            if let Some(key) = key {
+                input
+                    .events
+                    .extend([true, false].map(|pressed| egui::Event::Key {
+                        key,
+                        physical_key: Some(key),
+                        pressed,
+                        repeat: false,
+                        modifiers: egui::Modifiers::NONE,
+                    }));
+            }
+            let mut action = None;
+            let output = ctx.run(input, |ctx| action = app.draw(ctx));
+            (output, action)
+        };
+        let (output, _) = frame(None);
+        assert!(text_is_visible(&output, "Browse…"));
+        let tree = output.platform_output.accesskit_update.unwrap();
+        assert!(
+            tree.nodes
+                .iter()
+                .any(|(_, node)| { node.role() == Role::Button && node.label() == Some("Create") })
+        );
+        let label_id = |caption| {
+            tree.nodes
+                .iter()
+                .find(|(_, node)| node.role() == Role::Label && node.value() == Some(caption))
+                .unwrap()
+                .0
+        };
+        let file_label = Language::English.text(T::VaultFile);
+        let path = tree
+            .nodes
+            .iter()
+            .find(|(_, node)| {
+                node.role() == Role::TextInput && node.labelled_by() == [label_id(file_label)]
+            })
+            .unwrap()
+            .0;
+        let browse_label = format!("Browse…: {file_label}");
+        let browse = tree
+            .nodes
+            .iter()
+            .find(|(_, node)| node.role() == Role::Button && node.label() == Some(&browse_label))
+            .unwrap()
+            .0;
+        let master_label = Language::English.text(T::MasterPassword);
+        assert!(tree.nodes.iter().any(|(_, node)| {
+            node.role() == Role::PasswordInput && node.labelled_by() == [label_id(master_label)]
+        }));
+        assert!(!format!("{tree:?}").contains(demo_password));
+
+        let mut reached_path = false;
+        for _ in 0..24 {
+            let (output, action) = frame(Some(egui::Key::Tab));
+            assert!(action.is_none());
+            if output.platform_output.accesskit_update.unwrap().focus == path {
+                reached_path = true;
+                break;
+            }
+        }
+        assert!(reached_path);
+        let (output, action) = frame(Some(egui::Key::Tab));
+        assert!(action.is_none());
+        assert_eq!(
+            output.platform_output.accesskit_update.unwrap().focus,
+            browse
+        );
+        assert!(matches!(
+            frame(Some(egui::Key::Enter)).1,
+            Some(Action::Browse(picker::Target::Open))
+        ));
+        assert!(!file.exists());
     }
 
     fn frame_input(size: [f32; 2]) -> egui::RawInput {
@@ -1267,6 +1570,7 @@ mod tests {
                 });
                 assert!(text_is_visible(&output, save_label));
                 assert!(text_is_visible(&output, title));
+                assert!(text_is_visible(&output, language.text(T::CurrentValue)));
                 let shapes = format!("{:?}", output.shapes);
                 assert!(!shapes.contains(old_secret) && !shapes.contains(new_secret));
             }

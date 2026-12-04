@@ -93,7 +93,7 @@ fn child_probe() {
         .map(|(name, _)| name.to_string_lossy().to_ascii_uppercase())
         .collect::<Vec<_>>();
     if cfg!(windows) {
-        names.retain(|name| name != "SYSTEMROOT");
+        names.retain(|name| !matches!(name.as_str(), "SYSTEMROOT" | "TMP" | "TEMP"));
     }
     names.sort();
     assert_eq!(names, ["BOT_TOKEN", "DATABASE_URL"]);

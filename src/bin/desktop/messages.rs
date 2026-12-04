@@ -96,6 +96,19 @@ fn launch_error(language: Language, error: &LaunchError) -> String {
         LaunchError::InvalidArguments => T::InvalidArguments,
         LaunchError::InvalidVariable => T::InvalidVariable,
         LaunchError::ReservedVariable => T::ReservedVariable,
+        LaunchError::HostEnvironmentUnsupported => T::EnvironmentWindowsOnly,
+        LaunchError::HostVariableMissing(name) => {
+            return match language {
+                Language::Russian => format!("Системная переменная {name} не задана."),
+                Language::English => format!("Host variable {name} is not set."),
+            };
+        }
+        LaunchError::HostVariableConflict(name) => {
+            return match language {
+                Language::Russian => format!("Переменная {name} уже выдаётся из сейфа."),
+                Language::English => format!("{name} is already granted from the vault."),
+            };
+        }
         LaunchError::MissingEntry(_) => T::MissingGrantEntry,
         LaunchError::DuplicateVariable(name) => {
             return match language {

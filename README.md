@@ -17,12 +17,22 @@ arguments, and requested entries**, without revealing their values.
 
 Approve the preview and DevVault starts the program with the selected secrets
 in its process environment. It does not write a `.env` file or change your
-terminal's environment. On Windows, the launcher also preserves the system
-variable `SystemRoot` if present.
+terminal's environment. On Windows, the preview also lists the names of the
+small set of system variables that will be passed: `SystemRoot` if present
+and the configured absolute `TMP` and `TEMP` paths. If only one of those
+paths is available, it supplies both names. Explicit grants take precedence
+over the default temporary paths: a pass that already grants `TMP` or `TEMP`
+does not get any default temporary paths.
+
+The rest of the parent environment, including `PATH`, `USERPROFILE`,
+`APPDATA`, and `LOCALAPPDATA`, is not passed by default. If a trusted tool
+needs one of those settings, expand **Optional environment** in its preview
+and check only the names it needs. The choice applies to this launch, not to
+future runs.
 
 | In the app | What you do |
 | --- | --- |
-| **Entries** | Add or find a password, API token, or key. Rename an entry or replace its value without breaking saved passes. |
+| **Entries** | Add or find a password, API token, or key. Select **Edit** and use the eye icon to view the current value. Rename or replace it without breaking saved passes. |
 | **Project passes** | Save a command, map only the entries it needs, and review the preview before every launch. |
 | **Backups** | Copy the encrypted vault, including its passes, to a new file. Restore into a new vault without overwriting the backup or another vault. |
 | **Change password** | Re-encrypt an existing vault in place from the locked screen. Older backups still need their original password. |
@@ -44,9 +54,9 @@ Choose **English** in the lower-left sidebar to follow the labels below.
 Language changes apply immediately and are saved outside the vault. In the
 same sidebar, you can choose a light or dark theme or follow Windows.
 
-1. Select **Create** and choose a `.kdbx` file outside the source tree. Use an
-   existing parent folder for a custom path. Choose a master password of at
-   least 15 characters.
+1. Select **Create**. On Windows, use **Browse…** to choose a `.kdbx` file
+   outside the source tree, or enter its path. Use an existing folder for a
+   custom path and choose a master password of at least 15 characters.
 2. Under **Entries**, add a synthetic token to try the workflow.
 3. Under **Project passes → New pass**, enter the full path to a trusted
    `.exe` and its working folder. Add a variable-to-entry mapping and save.
@@ -56,6 +66,11 @@ same sidebar, you can choose a light or dark theme or follow Windows.
 Select **Lock vault** when finished. DevVault also locks after five minutes
 of inactivity in the window. Locking discards a pending approval; it does not
 stop programs that have already received secrets.
+
+The eye icon shows only the entry you opened. Click it again to hide the
+value. It also hides after 20 seconds, when the window loses focus, or when
+you leave the entry or lock the vault. The entry list and launch preview
+never show secret values.
 
 ## Command line
 
@@ -86,6 +101,11 @@ Copy the entry ID from `list` in place of `ENTRY_ID`:
 Repeat `--grant` for additional variables. Use `devvault run` for a one-off
 launch without saving a pass. On Windows, use a full `.exe` path; `.bat` and
 `.cmd` files are not direct targets. Keep secret values out of arguments.
+
+On Windows, add `--inherit PATH` to a launch if the program needs that
+setting. Repeat `--inherit` for `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`,
+`SYSTEMDRIVE`, `WINDIR`, or `COMSPEC` as needed. The preview lists variable
+names without their values.
 
 | Command | Purpose |
 | --- | --- |
@@ -120,6 +140,9 @@ password.
   and tests so the dependency versions stay fixed.
 - **Outputs:** `devvault-gui.exe` is the desktop app; `devvault.exe` is the
   interactive CLI. The repository does not include compiled binaries or vault files.
+- **Desktop backends:** The Windows build enables native accessibility and
+  a Windows file picker. The Linux dependency configuration enables X11 and
+  Wayland; Windows is the verified release target.
 
 ```powershell
 cargo test --locked --features desktop --all-targets
@@ -128,7 +151,9 @@ cargo clippy --locked --features desktop --all-targets -- -D warnings
 
 The suite covers encrypted storage, key replacement with stable entry IDs,
 backup and restore, master-password changes, stale writes, scoped launches,
-and both desktop languages and themes. The tests use synthetic credentials.
+and both desktop languages and themes. Windows desktop tests also check
+keyboard navigation and that accessibility output omits secret values. All
+tests use synthetic credentials.
 
 For the optional KeePassXC round trip, install KeePassXC separately and
 point the test to its CLI:
@@ -139,7 +164,8 @@ cargo test --locked --test keepassxc -- --ignored
 ```
 
 The optional Windows CLI smoke test also needs Python and `pywinpty` in the
-test environment:
+test environment. It covers temporary file creation in a launched process,
+Unicode paths and values, and rejection of short passwords and batch targets:
 
 ```powershell
 python tools/smoke_windows.py target/release/devvault.exe
@@ -161,3 +187,8 @@ values it receives: **a Project Pass is not a sandbox**. Only launch
 programs you trust. DevVault has functional test coverage but has not had an
 independent security audit. See [SECURITY.md](SECURITY.md) for the full
 boundaries and how to report an issue safely.
+
+## License status
+
+DevVault is currently shared for private review. No public project license
+has been selected. Its dependencies retain their respective licenses.
